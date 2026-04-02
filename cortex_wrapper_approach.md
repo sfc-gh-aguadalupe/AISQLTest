@@ -157,9 +157,24 @@ the owner's role (`ACCOUNTADMIN`), which does have `CORTEX_USER` access.
 
 ### Cost attribution
 
-All Cortex usage through wrappers appears under the **owner's role** in
-`SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`. If per-user attribution matters, log
-the caller identity inside the wrapper before calling Cortex:
+In `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`, the inner queries executed inside
+an `EXECUTE AS OWNER` procedure are recorded under the **owner's role**
+(`ROLE_NAME = CORTEX_SERVICE_ROLE`), not the caller's role.
+
+However, the dedicated Cortex usage view —
+`SNOWFLAKE.ACCOUNT_USAGE.CORTEX_AISQL_USAGE_HISTORY` — includes a `USER_ID`
+column that identifies the user who invoked the function. Because `EXECUTE AS
+OWNER` only switches the role context (not the session user), `USER_ID` reflects
+the actual caller. Per-user attribution is therefore available natively in that
+view without any custom logging.
+
+> Note: `CORTEX_FUNCTIONS_USAGE_HISTORY` is deprecated. Use
+> `CORTEX_AISQL_USAGE_HISTORY` instead. It covers usage from November 17, 2025
+> onward and adds `USER_ID`, `QUERY_ID`, and granular token breakdowns.
+
+If you need to capture additional context beyond what the view provides (for
+example, a preview of the prompt), you can optionally add a logging step inside
+the wrapper:
 
 ```sql
 CREATE OR REPLACE PROCEDURE MY_DB.MY_SCHEMA.ai_complete(prompt STRING)
@@ -172,7 +187,7 @@ AS $$
     caller STRING;
   BEGIN
     SELECT CURRENT_USER() || ' / ' || INVOKER_ROLE() INTO :caller;
-    INSERT INTO MY_SCHEMA.CORTEX_USAGE_LOG (called_by, called_at, prompt_preview)
+    INSERT INTO MY_DB.MY_SCHEMA.CORTEX_USAGE_LOG (called_by, called_at, prompt_preview)
       VALUES (:caller, CURRENT_TIMESTAMP(), LEFT(:prompt, 200));
     SELECT SNOWFLAKE.CORTEX.COMPLETE('mistral-7b', :prompt) INTO :result;
     RETURN result;
